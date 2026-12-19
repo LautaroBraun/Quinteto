@@ -3,7 +3,7 @@
    y actualiza en segundo plano, así los deploys nuevos llegan solos. */
 "use strict";
 
-const CACHE = "quinteto-v1";
+const CACHE = "quinteto-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -14,9 +14,15 @@ const ASSETS = [
   "./js/store.js",
   "./js/stats.js",
   "./js/court.js",
+  "./js/device.js",
   "./js/setup.js",
+  "./js/chains.js",
   "./js/game.js",
   "./js/analysis.js",
+  "./js/advanced.js",
+  "./js/profiles.js",
+  "./js/scouting.js",
+  "./js/sheet.js",
   "./js/report.js",
   "./js/season.js",
   "./js/training.js",

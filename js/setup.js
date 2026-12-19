@@ -140,7 +140,7 @@ function rosterEditor(team, opts) {
   const render = () => {
     list.innerHTML = "";
     for (const p of team.players) {
-      list.append(el("div", { class: "p-row" },
+      list.append(el("div", { class: "p-row" + (opts.profile ? " with-profile" : "") },
         el("input", {
           type: "text", value: p.number, inputmode: "numeric", placeholder: "N°",
           oninput: e => { p.number = e.target.value.trim(); saveDB(); }
@@ -149,6 +149,14 @@ function rosterEditor(team, opts) {
           type: "text", value: p.name, placeholder: "Nombre",
           oninput: e => { p.name = e.target.value; saveDB(); }
         }),
+        opts.profile ? el("button", {
+          class: "btn small", title: "Ficha: posición, año, foto y estadísticas",
+          onclick: () => editPlayerModal(team, p, () => { render(); if (opts.onChange) opts.onChange(); })
+        }, p.photo ? "🖼️" : "✎") : null,
+        opts.profile ? el("button", {
+          class: "btn small", title: "Ver ficha completa del jugador",
+          onclick: () => showPlayerProfile(playerKey(p))
+        }, "📊") : null,
         el("button", {
           class: "btn small bad", title: "Borrar jugador",
           onclick: () => {
@@ -247,8 +255,9 @@ function showMyTeam() {
   card.append(el("label", { class: "fld", style: { marginTop: "10px" } },
     "Rama (opcional — permite el mismo club y categoría en masculino y femenino)"), genRow);
 
-  card.append(el("label", { class: "fld", style: { marginTop: "12px" } }, "Plantel (número y nombre)"));
-  card.append(rosterEditor(team, {}));
+  card.append(el("label", { class: "fld", style: { marginTop: "12px" } },
+    "Plantel · ✎ abre la ficha (posición, año, foto) y 📊 sus estadísticas"));
+  card.append(rosterEditor(team, { profile: true }));
   root.append(card);
 
   root.append(el("button", {
@@ -304,6 +313,29 @@ function showSetup() {
     preview, dirTxt
   );
   root.append(sideCard);
+
+  /* ---- temporada y competencia (agrupan el historial) ---- */
+  const metaCard = el("div", { class: "card" });
+  metaCard.append(el("h2", { style: { marginTop: 0 } }, "Temporada y competencia"));
+  const seasonIn = el("input", {
+    type: "text", value: m.season || defaultSeason(), maxlength: 16,
+    placeholder: "Ej: 2026 o 2026/27",
+    oninput: e => { m.season = e.target.value.trim(); saveDB(); }
+  });
+  metaCard.append(el("label", { class: "fld" }, "Temporada"), seasonIn);
+  const compRow = el("div", { class: "filters", style: { paddingBottom: "0", marginTop: "10px" } });
+  const renderComp = () => {
+    compRow.innerHTML = "";
+    for (const c of COMPETITIONS) {
+      compRow.append(el("button", {
+        class: "btn small" + (m.comp === c ? " active" : ""),
+        onclick: () => { m.comp = m.comp === c ? "" : c; saveDB(); renderComp(); }
+      }, c));
+    }
+  };
+  renderComp();
+  metaCard.append(el("label", { class: "fld", style: { marginTop: "10px" } }, "Competencia"), compRow);
+  root.append(metaCard);
 
   /* ---- duración de cuartos ---- */
   const durCard = el("div", { class: "card row" });
@@ -386,7 +418,18 @@ function teamCard(m, t) {
   const pastRivals = App.db.matches.filter(x => x.id !== m.id && x.teams.B.players.length);
   if (pastRivals.length) {
     card.append(el("div", { class: "row wrap", style: { marginBottom: "10px" } },
-      el("button", { class: "btn small", onclick: () => pickPastRival(m) }, "⏪ Rival de partido anterior")));
+      el("button", { class: "btn small", onclick: () => pickPastRival(m) }, "⏪ Rival de partido anterior"),
+      el("button", {
+        class: "btn small", title: "Qué sabemos de este rival",
+        onclick: () => {
+          const name = (m.teams.B.name || "").trim();
+          if (!name) { toast("Primero poné el nombre del rival"); return; }
+          const played = App.db.matches.some(x => x.status === "finished" && matchOfActiveTeam(x) &&
+            x.teams.B.name.trim().toLowerCase() === name.toLowerCase());
+          if (!played) { toast("Todavía no jugaste contra " + name); return; }
+          showRivalReport(name);
+        }
+      }, "🔍 Informe del rival")));
   }
 
   card.append(el("label", { class: "fld" }, "Plantel (número y nombre)"));

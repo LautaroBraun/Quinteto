@@ -26,17 +26,55 @@ function renderStatsScreen() {
 
   const t = App.ui.statsTeam;
   root.append(boxScoreTable(m, t, s));
+  root.append(foulDetailCard(m, t, s));
+
+  /* quintetos y on/off del equipo elegido */
+  root.append(el("h2", null, "Rendimiento por quinteto · " + m.teams[t].name));
+  root.append(lineupsCard(m, t));
+  root.append(el("h2", null, "On / off por jugador"));
+  root.append(onOffCard(m, t));
 
   /* comparativa de equipos */
   root.append(el("h2", null, "Comparativa de equipos"));
   root.append(teamCompareCard(m, s));
 }
 
+/* desglose de faltas por tipo (solo si hay alguna que no sea personal) */
+function foulDetailCard(m, t, s) {
+  const card = el("div", { class: "card" });
+  const players = m.teams[t].players
+    .map(p => ({ p, l: s.players[t][p.id] || blankLine() }))
+    .filter(x => x.l.foul > 0 || x.l.recv > 0);
+  if (!players.length) return el("div");
+
+  const special = players.some(x => x.l.fT || x.l.fU || x.l.fO);
+  card.append(el("h2", { style: { marginTop: 0 } }, "Faltas"));
+  for (const { p, l } of players) {
+    const st = foulStatus(l);
+    const bits = [];
+    if (l.foul) bits.push(l.foul + (l.foul === 1 ? " falta" : " faltas"));
+    if (l.fO) bits.push(l.fO + " ofensiva" + (l.fO > 1 ? "s" : ""));
+    if (l.fU) bits.push(l.fU + " antideportiva" + (l.fU > 1 ? "s" : ""));
+    if (l.fT) bits.push(l.fT + " técnica" + (l.fT > 1 ? "s" : ""));
+    if (l.recv) bits.push(l.recv + " recibida" + (l.recv > 1 ? "s" : ""));
+    card.append(el("div", { class: "list-item" },
+      el("div", { class: "grow" }, el("b", null, "#" + p.number + " " + p.name),
+        el("div", { class: "sub", style: { margin: 0 } }, bits.join(" · "))),
+      st.out ? el("b", { style: { color: "var(--bad)" } }, "FUERA") : null
+    ));
+  }
+  if (!special) {
+    card.append(el("p", { class: "sub", style: { marginTop: "8px", marginBottom: 0 } },
+      "Podés marcar el tipo (personal, ofensiva, antideportiva o técnica) al registrar la falta."));
+  }
+  return card;
+}
+
 function boxScoreTable(m, t, s) {
   const wrap = el("div", { class: "tbl-wrap" });
   const tbl = el("table", { class: "stats" });
   tbl.append(el("tr", null,
-    ["Jugador", "MIN", "PTS", "2P", "3P", "TL", "REB", "O/D", "AST", "ROB", "PÉR", "TAP", "FP", "+/-", "PIR"].map(h => el("th", null, h))
+    ["Jugador", "MIN", "PTS", "2P", "3P", "TL", "REB", "O/D", "AST", "ROB", "PÉR", "TAP", "FP", "FR", "+/-", "PIR"].map(h => el("th", null, h))
   ));
 
   const rows = [...m.teams[t].players].sort((a, b) =>
@@ -59,6 +97,7 @@ function boxScoreTable(m, t, s) {
       el("td", null, String(l.per)),
       el("td", null, String(l.tap)),
       el("td", null, String(l.foul)),
+      el("td", null, String(l.recv || 0)),
       el("td", null, (l.plusminus > 0 ? "+" : "") + l.plusminus),
       el("td", null, String(pir(l)))
     ));
@@ -80,6 +119,7 @@ function boxScoreTable(m, t, s) {
     el("td", null, String(tot.per)),
     el("td", null, String(tot.tap)),
     el("td", null, String(tot.foul)),
+    el("td", null, String(tot.recv || 0)),
     el("td", null, ""),
     el("td", null, "")
   ));
@@ -101,6 +141,7 @@ function teamCompareCard(m, s) {
     ["Puntos por posesión", t => adv[t].poss > 0 ? adv[t].ppp.toFixed(2) : "–"],
     ["Ritmo (pos. cada 40')", t => adv[t].pace > 0 ? adv[t].pace.toFixed(0) : "–"],
     ["Minutos pedidos", t => (s.timeouts[t][1] + s.timeouts[t][2])],
+    ["Faltas recibidas", t => s.team[t].recv || 0],
     ["Rebotes (of+def)", t => s.team[t].reb_o + s.team[t].reb_d],
     ["Asistencias", t => s.team[t].ast],
     ["Robos", t => s.team[t].rob],
@@ -263,11 +304,20 @@ function renderTimelineScreen() {
     return;
   }
 
+  if (m.videoStart) {
+    root.append(el("div", { class: "card row no-print" },
+      el("div", { class: "grow sub", style: { margin: 0 } },
+        "🎬 Video marcado: cada acción muestra su minuto de grabación."),
+      el("button", { class: "btn small", onclick: () => exportVideoClips(m) }, "📄 Lista de clips")));
+  }
+
   const card = el("div", { class: "card" });
   for (const ev of [...m.events].reverse()) {
     const item = el("div", { class: "tl-item" });
+    const vt = videoOffset(m, ev);
     item.append(
-      el("span", { class: "tl-time" }, qLabel(ev.quarter) + " " + fmtClock(ev.clock)),
+      el("span", { class: "tl-time" }, qLabel(ev.quarter) + " " + fmtClock(ev.clock),
+        vt !== null ? el("div", { style: { color: "var(--accent)" } }, "🎬 " + fmtVideoTime(vt)) : null),
       el("span", { class: "team-dot", style: { background: m.teams[ev.team].color } }),
       el("span", { class: "tl-desc", html: escHtml(describeEvent(m, ev)) }),
       el("button", { class: "btn small", onclick: () => editEventModal(m, ev) }, "✎"),
@@ -344,6 +394,23 @@ function editEventModal(m, ev) {
       (pos, pts) => { ptsSel.value = String(pts); });
     body.append(mover);
   }
+  let foulSel = null, drawnSel = null;
+  if (ev.type === "foul") {
+    foulSel = el("select");
+    for (const [code, name] of FOUL_TYPES) {
+      foulSel.append(el("option", { value: code, selected: (ev.foulType || "P") === code ? "" : null }, name));
+    }
+    body.append(el("label", { class: "fld", style: { marginTop: "8px" } }, "Tipo de falta"), foulSel);
+
+    const opp = ev.team === "A" ? "B" : "A";
+    drawnSel = el("select");
+    drawnSel.append(el("option", { value: "", selected: !ev.drawnId ? "" : null }, "Sin registrar"));
+    for (const p of m.teams[opp].players) {
+      drawnSel.append(el("option", { value: p.id, selected: p.id === ev.drawnId ? "" : null }, "#" + p.number + " " + p.name));
+    }
+    body.append(el("label", { class: "fld", style: { marginTop: "8px" } }, "Falta recibida por (" + m.teams[opp].name + ")"), drawnSel);
+  }
+
   if (ev.type === "sub") {
     body.append(el("p", { class: "sub" }, "Los cambios se corrigen borrándolos y registrando el correcto."));
   }
@@ -355,6 +422,8 @@ function editEventModal(m, ev) {
         if (playerSel) ev.playerId = playerSel.value;
         if (madeSel) ev.made = madeSel.value === "1";
         if (ptsSel) ev.pts = +ptsSel.value;
+        if (foulSel) ev.foulType = foulSel.value;
+        if (drawnSel) ev.drawnId = drawnSel.value || null;
         if (mover) { const p = mover.getPos(); ev.x = p.x; ev.y = p.y; }
         saveDB();
         toast("Acción corregida ✔");

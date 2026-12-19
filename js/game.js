@@ -51,6 +51,7 @@ function showGame() {
   App.ui.pendingShot = null;
   $("#tabbar").classList.remove("hidden");
   startClockLoop();
+  if (m.status === "live") keepAwake(true);
   setTab(App.tab || "game");
 }
 
@@ -150,6 +151,7 @@ function renderScoreboardInto(sb, m) {
       el("button", { class: "btn small " + (m.running ? "bad" : "ok"), onclick: () => toggleClock(m) },
         m.running ? "⏸ Pausar" : "▶ Reloj"),
       el("button", { class: "btn small", title: "Deshacer última acción", onclick: () => undoLast(m) }, "↩ Deshacer"),
+      el("button", { class: "btn small ghost", title: "Bloquear la pantalla (no registra toques)", onclick: lockScreen }, "🔒"),
       el("button", { class: "btn small", onclick: () => gameMenu(m) }, "⋯")
     ));
   }
@@ -213,14 +215,14 @@ function benchRow(m, t, stats) {
     const isOn = on.has(p.id);
     const sel = App.ui.sel && App.ui.sel.team === t && App.ui.sel.pid === p.id;
     const subSel = App.ui.subIn && App.ui.subIn.team === t && App.ui.subIn.pid === p.id;
-    const fouls = stats.players[t][p.id]?.foul || 0;
+    const lp = stats.players[t][p.id] || blankLine();
     const chip = playerChip(p, m.teams[t].color, {
       onCourt: isOn,
       selected: sel || subSel,
-      fouls,
+      fouls: lp.foul,
       onclick: () => onChipTap(m, t, p.id, isOn)
     });
-    if (fouls >= 5) chip.classList.add("fouled-out");
+    if (foulStatus(lp).out) chip.classList.add("fouled-out");
     row.append(chip);
   }
   return row;
@@ -295,9 +297,9 @@ function renderActionBar(wrap, m) {
   for (const [type, txt] of QUICK_ACTIONS) {
     bar.append(el("button", {
       class: "btn", onclick: () => {
+        if (type === "foul") { chainFoul(m, sel.team, sel.pid); return; }
         addEvent(m, { type, team: sel.team, playerId: sel.pid });
-        if (type === "foul") foulAlerts(m, sel.team, sel.pid);
-        else toast(ACTION_NAMES[type] + " · " + playerLabel(m, sel.team, sel.pid));
+        toast(ACTION_NAMES[type] + " · " + playerLabel(m, sel.team, sel.pid));
         renderGameScreen();
       }
     }, txt));
@@ -310,11 +312,13 @@ function renderActionBar(wrap, m) {
 /* avisos de reglamento al registrar una falta */
 function foulAlerts(m, team, pid) {
   const s = computeStats(m);
-  const pf = s.players[team][pid]?.foul || 0;
+  const l = s.players[team][pid] || blankLine();
+  const pf = l.foul;
   const fe = s.teamFoulsQ[m.quarter]?.[team] || 0;
   const opp = team === "A" ? "B" : "A";
-  if (pf >= 5) {
-    toast("🚨 5ta falta de " + playerLabel(m, team, pid) + " — debe salir", { hot: true, ms: 4000 });
+  const st = foulStatus(l);
+  if (st.out) {
+    toast("🚨 " + playerLabel(m, team, pid) + " — " + st.reason, { hot: true, ms: 4500 });
   } else if (fe === 5) {
     toast("🔔 5ta falta de equipo de " + m.teams[team].name + " en el " + qLabel(m.quarter) +
       ": bonificación para " + m.teams[opp].name, { hot: true, ms: 4000 });
@@ -373,11 +377,11 @@ function onCourtTap(m, x, y, e, wrap) {
   refreshVal();
 
   const commit = made => {
-    addEvent(m, { type: "shot", team: sel.team, playerId: sel.pid, x: +x.toFixed(2), y: +y.toFixed(2), pts, made });
+    const ev = addEvent(m, { type: "shot", team: sel.team, playerId: sel.pid, x: +x.toFixed(2), y: +y.toFixed(2), pts, made });
     toast((made ? "✔ +" + pts + " " : "✗ Tiro de " + pts + " errado · ") + playerLabel(m, sel.team, sel.pid),
       { hot: made });
     pop.remove();
-    renderGameScreen();
+    chainAfterShot(m, ev);   // pregunta asistencia o rebote y re-dibuja
   };
 
   pop.append(
@@ -424,6 +428,9 @@ function gameMenu(m) {
     el("button", { class: "btn big", style: { marginBottom: "8px" }, onclick: () => { closeModal(); editRostersModal(m); } }, "👥 Editar planteles"),
     el("button", { class: "btn big", style: { marginBottom: "8px" }, onclick: () => { closeModal(); editClockModal(m); } }, "⏱️ Ajustar reloj / cuarto"),
     el("button", { class: "btn big", style: { marginBottom: "8px" }, onclick: () => { closeModal(); flipAttackSide(m); } }, "🔁 Invertir lado de ataque"),
+    el("button", { class: "btn big", style: { marginBottom: "8px" }, onclick: () => { closeModal(); markVideoStart(m); } },
+      m.videoStart ? "🎬 Video marcado · volver a marcar" : "🎬 Marcar inicio del video"),
+    el("button", { class: "btn big", style: { marginBottom: "8px" }, onclick: () => { closeModal(); preferencesModal(); } }, "⚙️ Preferencias"),
     el("button", {
       class: "btn big bad", onclick: () => {
         closeModal();
@@ -432,6 +439,32 @@ function gameMenu(m) {
     }, "🏁 Finalizar partido")
   );
   openModal("Partido", body, [{ label: "Cerrar", kind: "ghost" }]);
+}
+
+/* ---- sincronización con el video ----
+   Marcando cuándo arrancó la grabación, cada acción sabe en qué minuto
+   del video está: después se exporta la lista para buscar los clips. */
+function markVideoStart(m) {
+  confirmModal("Marcar inicio del video",
+    "Tocá \"Marcar\" justo cuando arranques (o arrancaste) a grabar. Desde ahí, cada acción del partido queda con su minuto de video para encontrar la jugada.",
+    () => {
+      m.videoStart = Date.now();
+      saveDB();
+      toast("🎬 Inicio del video marcado");
+      if (App.tab === "game") renderGameScreen();
+    }, "Marcar");
+}
+
+/* minuto del video de un evento (null si no hay marca o el evento es viejo) */
+function videoOffset(m, ev) {
+  if (!m.videoStart || !ev.ts) return null;
+  const sec = Math.round((ev.ts - m.videoStart) / 1000);
+  return sec >= 0 ? sec : null;
+}
+
+function fmtVideoTime(sec) {
+  const h = Math.floor(sec / 3600), mn = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (h ? h + ":" + String(mn).padStart(2, "0") : String(mn)) + ":" + String(s).padStart(2, "0");
 }
 
 function editRostersModal(m) {
@@ -445,7 +478,10 @@ function editRostersModal(m) {
       seg.append(el("button", { class: cur === t ? "active" : "", onclick: () => { cur = t; render(); } }, m.teams[t].name));
     }
     holder.innerHTML = "";
-    holder.append(rosterEditor(m, cur, () => { }));
+    holder.append(rosterEditor(m.teams[cur], {
+      onDelete: p => { m.starters[cur] = m.starters[cur].filter(x => x !== p.id); },
+      onChange: () => { if (App.tab === "game") renderGameScreen(); }
+    }));
   };
   render();
   body.append(el("p", { class: "sub" }, "Podés agregar, editar o borrar jugadores incluso con el partido empezado."), seg, holder);
@@ -522,19 +558,26 @@ function finishMatch(m) {
   m.running = false;
   m.clockSec = 0;
   saveDB();
+  keepAwake(false);
   const s = computeStats(m);
   toast("Final: " + m.teams.A.name + " " + s.score.A + " - " + s.score.B + " " + m.teams.B.name, { hot: true, ms: 4000 });
   setTab("report");
+  /* copia de seguridad sin que haya que acordarse */
+  setTimeout(() => autoBackup("partido terminado"), 900);
 }
 
 /* descripción corta de un evento (para toasts y timeline) */
 function describeEvent(m, ev) {
   const who = ev.playerId ? playerLabel(m, ev.team, ev.playerId) : m.teams[ev.team].name;
+  const opp = ev.team === "A" ? "B" : "A";
   switch (ev.type) {
     case "shot": return (ev.made ? "✔ " : "✗ ") + ev.pts + "P · " + who;
     case "ft": return (ev.made ? "✔" : "✗") + " Libre · " + who;
     case "sub": return "🔄 Entra " + playerLabel(m, ev.team, ev.inId) + " por " + playerLabel(m, ev.team, ev.outId);
     case "timeout": return "⏱ Minuto · " + m.teams[ev.team].name;
+    case "foul":
+      return foulTypeIcon(ev.foulType) + " Falta " + foulTypeName(ev.foulType).toLowerCase() + " · " + who +
+        (ev.drawnId ? " (a " + playerLabel(m, opp, ev.drawnId) + ")" : "");
     default: return (ACTION_NAMES[ev.type] || ev.type) + " · " + who;
   }
 }

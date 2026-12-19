@@ -32,7 +32,9 @@ function renderReportScreen() {
     el("button", { class: "btn primary grow", onclick: () => downloadReportImage(m) }, "🖼️ Imagen p/ WhatsApp"),
     el("button", { class: "btn grow", onclick: () => window.print() }, "🖨️ PDF / Imprimir"),
     el("button", { class: "btn grow", onclick: () => shareSummary(m) }, "📤 Compartir texto"),
-    el("button", { class: "btn grow", onclick: () => exportBoxscoreCSV(m, s) }, "📄 CSV / Excel")
+    el("button", { class: "btn grow", onclick: () => exportBoxscoreCSV(m, s) }, "📄 CSV / Excel"),
+    el("button", { class: "btn grow", onclick: () => showOfficialSheet(m) }, "🧾 Planilla oficial"),
+    m.videoStart ? el("button", { class: "btn grow", onclick: () => exportVideoClips(m) }, "🎬 Lista de clips") : null
   ));
 
   /* destacados */
@@ -63,6 +65,26 @@ function renderReportScreen() {
     root.append(boxScoreTable(m, t, s));
   }
 
+  /* boletines individuales: una imagen por jugador para mandarle a cada uno */
+  root.append(el("h2", { class: "no-print" }, "Boletines individuales"));
+  const bol = el("div", { class: "card no-print" });
+  bol.append(el("p", { class: "sub" },
+    "Una imagen por jugador con sus números y sus tiros, lista para mandarle a él o a la familia."));
+  const players = [...m.teams.A.players]
+    .map(p => ({ p, l: s.players.A[p.id] || blankLine() }))
+    .filter(x => x.l.secs > 0 || x.l.pts > 0 || fgLine(x.l).a > 0)
+    .sort((a, b) => b.l.pts - a.l.pts);
+  for (const { p, l } of players) {
+    bol.append(el("div", { class: "list-item" },
+      el("div", { class: "grow" }, el("b", null, "#" + p.number + " " + p.name),
+        el("div", { class: "sub", style: { margin: 0 } },
+          l.pts + " pts · " + (l.reb_o + l.reb_d) + " reb · " + l.ast + " ast · " + fmtClock(l.secs))),
+      el("button", { class: "btn small primary", onclick: () => downloadPlayerCard(m, "A", p.id) }, "🖼️")
+    ));
+  }
+  if (!players.length) bol.append(el("span", { class: "sub" }, "Sin jugadores con minutos todavía."));
+  root.append(bol);
+
   if (m.status === "live") {
     root.append(el("button", {
       class: "btn bad big no-print", style: { marginTop: "14px" },
@@ -77,19 +99,36 @@ function exportBoxscoreCSV(m, s) {
   for (const t of ["A", "B"]) {
     rows.push([]);
     rows.push([m.teams[t].name]);
-    rows.push(["Jugador", "MIN", "PTS", "2PM", "2PA", "3PM", "3PA", "TLM", "TLA", "RO", "RD", "AST", "ROB", "PÉR", "TAP", "FP", "+/-", "PIR"]);
+    rows.push(["Jugador", "MIN", "PTS", "2PM", "2PA", "3PM", "3PA", "TLM", "TLA", "RO", "RD", "AST", "ROB", "PÉR", "TAP", "FP", "FR", "+/-", "PIR"]);
     const players = [...m.teams[t].players].sort((a, b) => (s.players[t][b.id]?.pts || 0) - (s.players[t][a.id]?.pts || 0));
     for (const p of players) {
       const l = s.players[t][p.id] || blankLine();
       rows.push(["#" + p.number + " " + p.name, fmtClock(l.secs), l.pts, l.p2m, l.p2a, l.p3m, l.p3a,
-        l.ftm, l.fta, l.reb_o, l.reb_d, l.ast, l.rob, l.per, l.tap, l.foul, l.plusminus, pir(l)]);
+        l.ftm, l.fta, l.reb_o, l.reb_d, l.ast, l.rob, l.per, l.tap, l.foul, l.recv || 0, l.plusminus, pir(l)]);
     }
     const tot = s.team[t];
     rows.push(["TOTAL", "", tot.pts, tot.p2m, tot.p2a, tot.p3m, tot.p3a, tot.ftm, tot.fta,
-      tot.reb_o, tot.reb_d, tot.ast, tot.rob, tot.per, tot.tap, tot.foul, "", ""]);
+      tot.reb_o, tot.reb_d, tot.ast, tot.rob, tot.per, tot.tap, tot.foul, tot.recv || 0, "", ""]);
   }
   downloadCSV("quinteto-" + m.teams.A.name + "-vs-" + m.teams.B.name + ".csv", rows);
   toast("Boxscore exportado 📄");
+}
+
+/* ---- lista de clips para buscar las jugadas en el video ---- */
+function exportVideoClips(m) {
+  const rows = [["Minuto del video", "Cuarto", "Reloj", "Equipo", "Acción"]];
+  let n = 0;
+  for (const ev of m.events) {
+    const vt = videoOffset(m, ev);
+    if (vt === null) continue;
+    if (ev.type === "sub" || ev.type === "timeout") continue;
+    rows.push([fmtVideoTime(vt), qLabel(ev.quarter), fmtClock(ev.clock),
+      m.teams[ev.team].name, describeEvent(m, ev)]);
+    n++;
+  }
+  if (!n) { toast("⚠️ No hay acciones con marca de video"); return; }
+  downloadCSV("quinteto-clips-" + m.teams.B.name.replace(/\s+/g, "-").toLowerCase() + ".csv", rows);
+  toast("🎬 " + n + " jugadas con su minuto de video");
 }
 
 /* mejores actuaciones tipo "Deker: 23 pts, 71% de campo" */

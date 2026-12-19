@@ -241,6 +241,61 @@ table.stats tr.totals td { border-top: 1px solid var(--line); font-weight: 800; 
 .zone-box .z-pct { font-size: 1.3rem; font-weight: 800; }
 .zone-box .z-name { font-size: .7rem; color: var(--muted); }
 
+/* ---- bloqueo de pantalla ---- */
+#lock-overlay {
+  position: fixed; inset: 0; z-index: 100; background: rgba(8,10,14,.96);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  touch-action: none;
+}
+.lock-box { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.lock-ball { font-size: 3rem; }
+.lock-hint { color: var(--muted); font-size: .9rem; }
+
+/* ---- ficha del jugador ---- */
+.player-photo {
+  width: 72px; height: 72px; border-radius: 50%; object-fit: cover;
+  background: var(--bg3); flex: none; border: 3px solid var(--accent);
+}
+.player-photo.ph {
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 1.1rem; color: var(--muted); border-style: solid;
+}
+.stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.p-row.with-profile { grid-template-columns: 56px 1fr auto auto auto; }
+
+/* ---- media cancha (mapas acumulados) ---- */
+.court-wrap.half { max-width: 520px; margin: 0 auto 10px; }
+
+/* ---- planilla oficial (formato FIBA) ---- */
+.official-sheet {
+  background: #fff; color: #111; border-radius: 8px; padding: 16px;
+  font-size: .72rem; line-height: 1.25;
+}
+.official-sheet .os-head { border-bottom: 2px solid #111; padding-bottom: 8px; margin-bottom: 10px; }
+.official-sheet .os-title { font-weight: 800; font-size: 1rem; letter-spacing: .08em; text-align: center; }
+.official-sheet .os-meta { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 6px; }
+.official-sheet .os-meta span { color: #555; }
+.official-sheet .os-section {
+  background: #111; color: #fff; font-weight: 800; padding: 3px 8px;
+  margin: 12px 0 4px; letter-spacing: .04em; font-size: .68rem;
+}
+.official-sheet .os-table { width: 100%; border-collapse: collapse; }
+.official-sheet .os-table th, .official-sheet .os-table td {
+  border: 1px solid #555; padding: 3px 4px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.official-sheet .os-table th { background: #eee; font-size: .65rem; }
+.official-sheet .os-table .os-name { text-align: left; width: 38%; }
+.official-sheet .os-table .os-team { text-align: left; font-weight: 700; }
+.official-sheet .os-foul { width: 22px; font-weight: 800; }
+.official-sheet .os-obs { width: 36px; font-weight: 800; color: #b00; }
+.official-sheet .os-tot td { background: #f2f2f2; font-weight: 800; }
+.official-sheet .os-run td { font-size: .65rem; padding: 1px 3px; }
+.official-sheet .os-note { color: #666; font-size: .62rem; margin-top: 3px; }
+.official-sheet .os-signs { display: flex; gap: 14px; margin-top: 26px; }
+.official-sheet .os-sign { flex: 1; text-align: center; font-size: .64rem; color: #333; }
+.official-sheet .os-line { border-top: 1px solid #111; margin-bottom: 4px; height: 26px; }
+.official-sheet .os-foot { margin-top: 14px; color: #777; font-size: .6rem; text-align: center; }
+
 /* ---- print ---- */
 @media print {
   body { background: #fff; color: #000; }
@@ -251,6 +306,11 @@ table.stats tr.totals td { border-top: 1px solid var(--line); font-weight: 800; 
   table.stats td:first-child, table.stats th:first-child { background: #fff; }
   .court-svg { background: #fff; }
   .court-svg .line { stroke: #444; }
+  #lock-overlay { display: none !important; }
+  .official-sheet { padding: 0; font-size: .66rem; }
+  .official-sheet .os-section { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .official-sheet .os-table th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @page { size: A4 portrait; margin: 10mm; }
 }
 
 @media (min-width: 700px) {
