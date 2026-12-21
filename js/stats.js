@@ -8,8 +8,42 @@ function blankLine() {
     pts: 0,
     p2m: 0, p2a: 0, p3m: 0, p3a: 0, ftm: 0, fta: 0,
     reb_o: 0, reb_d: 0, ast: 0, rob: 0, per: 0, tap: 0, foul: 0,
+    recv: 0,                       // faltas recibidas (entran en la valoración)
+    fT: 0, fU: 0, fO: 0,           // técnicas · antideportivas · ofensivas
     plusminus: 0, secs: 0
   };
+}
+
+/* tipos de falta (FIBA). El valor es lo que se guarda en ev.foulType. */
+const FOUL_TYPES = [
+  ["P", "Personal", "🟨"],
+  ["O", "Ofensiva", "🔶"],
+  ["U", "Antideportiva", "🟧"],
+  ["T", "Técnica", "🟦"]
+];
+function foulTypeName(code) {
+  const f = FOUL_TYPES.find(x => x[0] === (code || "P"));
+  return f ? f[1] : "Personal";
+}
+function foulTypeIcon(code) {
+  const f = FOUL_TYPES.find(x => x[0] === (code || "P"));
+  return f ? f[2] : "🟨";
+}
+
+/* ¿el jugador queda excluido? 5 faltas, 2 técnicas, 2 antideportivas o 1+1 */
+function foulStatus(l) {
+  if (l.fU >= 2) return { out: true, reason: "2 antideportivas · descalificado" };
+  if (l.fT >= 2) return { out: true, reason: "2 técnicas · descalificado" };
+  if (l.fU >= 1 && l.fT >= 1) return { out: true, reason: "técnica + antideportiva · descalificado" };
+  if (l.foul >= 5) return { out: true, reason: "5 faltas · debe salir" };
+  return { out: false, reason: "" };
+}
+
+/* puntos que suma un evento */
+function evPoints(ev) {
+  if (ev.type === "shot" && ev.made) return ev.pts === 3 ? 3 : 2;
+  if (ev.type === "ft" && ev.made) return 1;
+  return 0;
 }
 
 /* Estadísticas completas del partido.
@@ -83,11 +117,18 @@ function computeStats(match) {
       case "tap": l.tap++; break;
       case "reb_o": l.reb_o++; break;
       case "reb_d": l.reb_d++; break;
-      case "foul":
+      case "foul": {
         l.foul++;
+        const ft = ev.foulType || "P";
+        if (ft === "T") l.fT++;
+        else if (ft === "U") l.fU++;
+        else if (ft === "O") l.fO++;
         if (!teamFoulsQ[ev.quarter]) teamFoulsQ[ev.quarter] = { A: 0, B: 0 };
         teamFoulsQ[ev.quarter][t]++;
+        /* falta recibida: se le acredita al jugador del otro equipo */
+        if (ev.drawnId) line(opp, ev.drawnId).recv++;
         break;
+      }
     }
 
     if (pts > 0) {
@@ -146,10 +187,93 @@ function advancedTeam(tot, elapsedSec) {
   return { efg, poss, ppp, pace };
 }
 
-/* valoración PIR (simplificada a lo que se registra) */
+/* valoración PIR (FIBA): suma las faltas recibidas y resta las cometidas.
+   No incluye "tapas recibidas" porque no se registran. */
 function pir(l) {
-  return l.pts + l.reb_o + l.reb_d + l.ast + l.rob + l.tap
+  return l.pts + l.reb_o + l.reb_d + l.ast + l.rob + l.tap + (l.recv || 0)
     - ((l.p2a - l.p2m) + (l.p3a - l.p3m) + (l.fta - l.ftm) + l.per + l.foul);
+}
+
+/* ---------- quintetos y on/off ----------
+   Corta el partido en tramos donde ningún equipo cambió de quinteto y
+   acumula el parcial de cada tramo. Es la base del rendimiento por
+   quinteto y del on/off de cada jugador.                                */
+function lineupSegments(match) {
+  const on = { A: new Set(match.starters.A), B: new Set(match.starters.B) };
+  const endT = match.status === "finished"
+    ? gameElapsedAt(match, match.quarter, 0)
+    : gameElapsedNow(match);
+
+  const segs = [];
+  let t0 = 0, ptsA = 0, ptsB = 0;
+  const push = t1 => {
+    const secs = Math.max(0, t1 - t0);
+    if (secs > 0 || ptsA || ptsB) {
+      segs.push({ A: [...on.A], B: [...on.B], secs, ptsA, ptsB });
+    }
+  };
+
+  for (const ev of match.events) {
+    const gt = gameElapsedAt(match, ev.quarter, ev.clock);
+    if (ev.type === "sub") {
+      push(gt);
+      t0 = gt; ptsA = 0; ptsB = 0;
+      on[ev.team].delete(ev.outId);
+      on[ev.team].add(ev.inId);
+      continue;
+    }
+    const pts = evPoints(ev);
+    if (!pts) continue;
+    if (ev.team === "A") ptsA += pts; else ptsB += pts;
+  }
+  push(endT);
+  return segs;
+}
+
+/* rendimiento de cada quinteto de un equipo (ordenado por minutos) */
+function lineupRows(match, team) {
+  const segs = lineupSegments(match);
+  const byKey = {};
+  for (const s of segs) {
+    const pids = [...s[team]].sort();
+    if (pids.length !== 5) continue;                 // tramos incompletos: se ignoran
+    const key = pids.join("|");
+    if (!byKey[key]) byKey[key] = { pids, secs: 0, pf: 0, pa: 0 };
+    const r = byKey[key];
+    r.secs += s.secs;
+    r.pf += team === "A" ? s.ptsA : s.ptsB;
+    r.pa += team === "A" ? s.ptsB : s.ptsA;
+  }
+  return Object.values(byKey)
+    .map(r => ({ ...r, net: r.pf - r.pa, per10: r.secs > 0 ? (r.pf - r.pa) * 600 / r.secs : 0 }))
+    .sort((a, b) => b.secs - a.secs);
+}
+
+/* on/off: parcial del equipo con el jugador en cancha y sin él */
+function onOffRows(match, team) {
+  const segs = lineupSegments(match);
+  const out = {};
+  for (const p of match.teams[team].players) {
+    out[p.id] = { on: { secs: 0, pf: 0, pa: 0 }, off: { secs: 0, pf: 0, pa: 0 } };
+  }
+  for (const s of segs) {
+    const set = new Set(s[team]);
+    const pf = team === "A" ? s.ptsA : s.ptsB;
+    const pa = team === "A" ? s.ptsB : s.ptsA;
+    for (const p of match.teams[team].players) {
+      const slot = out[p.id][set.has(p.id) ? "on" : "off"];
+      slot.secs += s.secs; slot.pf += pf; slot.pa += pa;
+    }
+  }
+  /* neto cada 10 minutos para poder comparar con minutos distintos */
+  for (const r of Object.values(out)) {
+    for (const k of ["on", "off"]) {
+      r[k].net = r[k].pf - r[k].pa;
+      r[k].per10 = r[k].secs > 0 ? r[k].net * 600 / r[k].secs : 0;
+    }
+    r.diff = r.on.per10 - r.off.per10;
+  }
+  return out;
 }
 
 function fgLine(l) {

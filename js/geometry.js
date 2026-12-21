@@ -54,6 +54,13 @@ function isThree(x, y, side) {
   return distToHoop(x, y, side) >= COURT.R3;
 }
 
+/* Lleva un tiro al aro izquierdo (espejo sobre la línea central) para
+   poder juntar tiros de partidos y cuartos distintos en un solo mapa. */
+function mirrorToLeft(shot) {
+  if (shot.hoopSide === "left") return { ...shot };
+  return { ...shot, x: COURT.W - shot.x, hoopSide: "left" };
+}
+
 /* zona del tiro para el mapa de calor */
 function shotZone(x, y, side) {
   const fromBase = side === "left" ? x : COURT.W - x;

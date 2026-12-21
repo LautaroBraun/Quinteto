@@ -14,7 +14,10 @@ function initApp() {
 
   /* guarda al salir */
   window.addEventListener("beforeunload", () => saveDB());
-  document.addEventListener("visibilitychange", () => { if (document.hidden) saveDB(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveDB();
+    else reacquireWakeLock();   // volver de segundo plano libera el bloqueo de pantalla
+  });
 
   /* si quedó un partido en vivo, entrar directo */
   const live = App.db.matches.find(x => x.status === "live");

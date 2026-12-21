@@ -84,6 +84,25 @@ function createCourtSVG(opts) {
   return svg;
 }
 
+/* Media cancha (aro izquierdo). Se usa para juntar los tiros de muchos
+   partidos en un solo mapa: todos se llevan al mismo aro. */
+function createHalfCourtSVG(color) {
+  const svg = svgEl("svg", {
+    class: "court-svg",
+    viewBox: `-0.3 -0.3 ${COURT.W / 2 + 0.6} ${COURT.H + 0.6}`,
+    preserveAspectRatio: "xMidYMid meet"
+  });
+  svg.append(svgEl("rect", { class: "line", x: 0, y: 0, width: COURT.W / 2, height: COURT.H }));
+  drawHalf(svg, "left");
+  const ring = svg.querySelector(".hoop-ring");
+  if (ring && color) { ring.setAttribute("stroke", color); ring.setAttribute("stroke-width", 0.16); }
+
+  const shotsLayer = svgEl("g", { class: "shots-layer" });
+  svg.append(shotsLayer);
+  svg.shotsLayer = shotsLayer;
+  return svg;
+}
+
 /* pinta cada aro del color del equipo que lo ataca en el cuarto dado */
 function paintHoops(svg, match, quarter) {
   for (const ring of svg.querySelectorAll(".hoop-ring")) {

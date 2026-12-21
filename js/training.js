@@ -19,7 +19,9 @@ function newTraining() {
     team: {
       name: my.name, category: my.category || "", gender: my.gender || "", color: my.color,
       emoji: my.emoji || "", logo: my.logo || null,
-      players: JSON.parse(JSON.stringify(my.players))   // mismos ids: sirve para la evolución entre sesiones
+      /* mismos ids: sirve para la evolución entre sesiones. Sin la foto:
+         vive en "Mi equipo" y copiarla en cada sesión llenaría el almacenamiento. */
+      players: my.players.map(p => ({ ...p, photo: null }))
     },
     drills: [],                    // [{id, name}] ejercicios de la sesión
     curDrill: null,                // ejercicio activo (null = libre)
@@ -31,6 +33,16 @@ function newTraining() {
   App.db.trainings.push(s);
   saveDB();
   return s;
+}
+
+/* cierre de la sesión: guarda, libera la pantalla y deja la copia hecha */
+function finishTraining(s) {
+  s.status = "finished";
+  s.running = false;
+  saveDB();
+  keepAwake(false);
+  toast("Entrenamiento guardado 🏋️");
+  setTimeout(() => autoBackup("entrenamiento terminado"), 900);
 }
 
 function deleteTraining(id) {
@@ -94,6 +106,8 @@ function showTraining(id) {
   App.ui.trFilter = null;
   $("#tabbar").classList.remove("hidden");
   startTrainingLoop();
+  const s = curTraining();
+  if (s && s.status === "live") keepAwake(true);
   setTab("game");
 }
 
@@ -150,13 +164,11 @@ function renderTrainingCourt() {
           renderTrainingCourt();
         }
       }, "↩ Deshacer"),
+      el("button", { class: "btn small ghost", title: "Bloquear la pantalla", onclick: lockScreen }, "🔒"),
       el("button", {
         class: "btn small", onclick: () =>
           confirmModal("Finalizar entrenamiento", "¿Dar por terminada la sesión? Queda guardada en el historial.", () => {
-            s.status = "finished";
-            s.running = false;
-            saveDB();
-            toast("Entrenamiento guardado 🏋️");
+            finishTraining(s);
             setTab("report");
           }, "Finalizar")
       }, "🏁")
@@ -316,10 +328,10 @@ function onTrainingCourtTap(s, x, y, e, wrap) {
 
   const p = s.team.players.find(pl => pl.id === sel.pid);
   const commit = made => {
-    addTEvent(s, { type: "shot", playerId: sel.pid, x: +x.toFixed(2), y: +y.toFixed(2), pts, made });
+    const ev = addTEvent(s, { type: "shot", playerId: sel.pid, x: +x.toFixed(2), y: +y.toFixed(2), pts, made });
     toast((made ? "✔ +" + pts + " " : "✗ Tiro de " + pts + " errado · ") + "#" + p.number + " " + p.name, { hot: made });
     pop.remove();
-    renderTrainingCourt();
+    chainAfterTrainingShot(s, ev);   // pregunta rebote o asistencia y re-dibuja
   };
 
   pop.append(
@@ -654,8 +666,7 @@ function renderTrainingSummary() {
     root.append(el("button", {
       class: "btn bad big no-print", style: { marginTop: "12px" },
       onclick: () => confirmModal("Finalizar entrenamiento", "¿Dar por terminada la sesión?", () => {
-        s.status = "finished"; s.running = false; saveDB();
-        toast("Entrenamiento guardado 🏋️");
+        finishTraining(s);
         renderTrainingSummary();
       }, "Finalizar")
     }, "🏁 Finalizar entrenamiento"));

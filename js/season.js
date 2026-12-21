@@ -6,10 +6,31 @@ function matchOfActiveTeam(m) {
   return !m.teams.A.savedTeamId || m.teams.A.savedTeamId === App.db.myTeamId;
 }
 
+/* ---- temporadas: agrupan el historial de cada equipo ---- */
+function matchSeason(m) { return m.season || "Sin temporada"; }
+
+function seasonList() {
+  const set = new Set(App.db.matches.filter(matchOfActiveTeam).map(matchSeason));
+  return [...set].sort((a, b) => String(b).localeCompare(String(a), "es", { numeric: true }));
+}
+
+function activeSeason() {
+  const list = seasonList();
+  if (App.ui.season && list.includes(App.ui.season)) return App.ui.season;
+  return list[0] || defaultSeason();
+}
+
+/* partidos del equipo activo en la temporada elegida */
+function myMatchesInSeason() {
+  const season = activeSeason();
+  return App.db.matches.filter(m => matchOfActiveTeam(m) && matchSeason(m) === season);
+}
+
 function showHome() {
   App.screen = "home";
   App.matchId = null;
   App.trainingId = null;
+  keepAwake(false);
   $("#tabbar").classList.add("hidden");
   $("#topbar-info").textContent = "";
   const root = $("#screen");
@@ -19,10 +40,11 @@ function showHome() {
   root.append(el("p", { class: "sub" }, "La planilla digital que reemplaza al papel."));
 
   const my = myTeam();
-  const myMatches = App.db.matches.filter(matchOfActiveTeam);
+  const allMine = App.db.matches.filter(matchOfActiveTeam);
+  const myMatches = myMatchesInSeason();
 
-  /* partido en curso */
-  const live = myMatches.find(x => x.status === "live");
+  /* partido en curso (aunque sea de otra temporada) */
+  const live = allMine.find(x => x.status === "live");
   if (live) {
     const s = computeStats(live);
     root.append(el("div", { class: "card" },
@@ -33,7 +55,7 @@ function showHome() {
         el("button", { class: "btn primary", onclick: () => { App.matchId = live.id; showGame(); } }, "Continuar ▶"))
     ));
   }
-  const setup = myMatches.find(x => x.status === "setup");
+  const setup = allMine.find(x => x.status === "setup");
 
   /* mis equipos / categorías */
   if (my) {
@@ -62,7 +84,8 @@ function showHome() {
         m.teams.A.emoji = my.emoji || "";
         m.teams.A.logo = my.logo || null;
         m.teams.A.savedTeamId = my.id;
-        m.teams.A.players = my.players.map(p => ({ ...p, id: uid() }));
+        /* la foto no se copia al partido: vive en "Mi equipo" (ahorra espacio) */
+        m.teams.A.players = my.players.map(p => ({ ...p, id: uid(), photo: null }));
         saveDB();
         showSetup();
       }
@@ -92,6 +115,20 @@ function showHome() {
     }
   }
 
+  /* selector de temporada (solo si hay más de una) */
+  const seasons = seasonList();
+  if (seasons.length > 1) {
+    const row = el("div", { class: "filters" });
+    row.append(el("span", { class: "sub", style: { margin: "6px 6px 0 0", flex: "none" } }, "Temporada:"));
+    for (const sn of seasons) {
+      row.append(el("button", {
+        class: "btn small" + (activeSeason() === sn ? " active" : ""),
+        onclick: () => { App.ui.season = sn; showHome(); }
+      }, sn));
+    }
+    root.append(row);
+  }
+
   /* récord de temporada (de la categoría activa) */
   const finished = myMatches.filter(x => x.status === "finished");
   if (finished.length) {
@@ -100,12 +137,15 @@ function showHome() {
       const s = computeStats(match);
       if (s.score.A > s.score.B) w++; else if (s.score.A < s.score.B) l++;
     }
-    root.append(el("h2", null, "Temporada" + (my ? " · " + teamFullName(my) : "")));
+    root.append(el("h2", null, "Temporada " + activeSeason() + (my ? " · " + teamFullName(my) : "")));
     root.append(el("div", { class: "card row", style: { justifyContent: "space-around", textAlign: "center" } },
       el("div", null, el("div", { class: "hero-score", style: { fontSize: "1.6rem", color: "var(--ok)" } }, String(w)), el("div", { class: "sub", style: { margin: 0 } }, "Ganados")),
       el("div", null, el("div", { class: "hero-score", style: { fontSize: "1.6rem", color: "var(--bad)" } }, String(l)), el("div", { class: "sub", style: { margin: 0 } }, "Perdidos")),
       el("div", null, el("div", { class: "hero-score", style: { fontSize: "1.6rem" } }, String(finished.length)), el("div", { class: "sub", style: { margin: 0 } }, "Jugados"))
     ));
+    root.append(el("button", {
+      class: "btn big", style: { marginBottom: "10px" }, onclick: showSeasonShots
+    }, "🎯 Mapa de tiros de la temporada"));
     root.append(seasonAveragesCard(finished));
     root.append(rivalsCard(finished));
   }
@@ -124,7 +164,8 @@ function showHome() {
         badge,
         el("div", { class: "grow", onclick: () => { App.matchId = match.id; match.status === "setup" ? showSetup() : showGame(); }, style: { cursor: "pointer" } },
           el("b", null, `${match.teams.A.name} ${s.score.A} – ${s.score.B} ${match.teams.B.name}`),
-          el("div", { class: "sub", style: { margin: 0 } }, fmtDate(match.date) + " · " +
+          el("div", { class: "sub", style: { margin: 0 } }, fmtDate(match.date) +
+            (match.comp ? " · " + match.comp : "") + " · " +
             (match.status === "finished" ? "Final" : match.status === "live" ? "En juego" : "Sin empezar"))),
         el("button", {
           class: "btn small bad",
@@ -179,10 +220,19 @@ function showHome() {
     el("button", { class: "btn grow", onclick: () => { exportAll(); } }, "📦 Exportar backup"),
     el("button", { class: "btn grow", onclick: () => fileIn.click() }, "📥 Importar backup"),
     finished.length ? el("button", { class: "btn grow", onclick: () => exportSeasonCSV(finished) }, "📄 Temporada CSV") : null,
+    el("button", { class: "btn grow", onclick: preferencesModal }, "⚙️ Preferencias"),
     fileIn
   ));
+
+  /* estado de la copia de seguridad */
+  const days = daysSinceBackup();
+  const backupTxt = days === null
+    ? "Todavía no hiciste ninguna copia de seguridad."
+    : days === 0 ? "Última copia de seguridad: hoy."
+      : "Última copia de seguridad: hace " + days + (days === 1 ? " día." : " días.");
   root.append(el("p", { class: "sub", style: { textAlign: "center" } },
-    "Todo se guarda automáticamente en este dispositivo."));
+    "Todo se guarda automáticamente en este dispositivo. " + backupTxt +
+    (settings().autoBackup ? " La copia se genera sola al terminar cada partido." : "")));
 }
 
 /* ---- varios equipos propios y categorías (U13, U15, Primera…) ---- */
@@ -273,13 +323,17 @@ function rivalsCard(finished) {
   for (const r of rivals) {
     card.append(el("div", { class: "list-item" },
       el("span", { class: "team-dot", style: { background: r.color } }),
-      el("div", { class: "grow" },
+      el("div", {
+        class: "grow", style: { cursor: "pointer" },
+        onclick: () => showRivalReport(r.name)
+      },
         el("b", null, r.name),
         el("div", { class: "sub", style: { margin: 0 } },
           r.n + (r.n === 1 ? " partido" : " partidos") + " · promedio " +
           (r.pf / r.n).toFixed(0) + "–" + (r.pc / r.n).toFixed(0))),
       el("b", { style: { color: r.w > r.l ? "var(--ok)" : r.w < r.l ? "var(--bad)" : "var(--muted)" } },
-        r.w + "-" + r.l + (r.e ? "-" + r.e : ""))
+        r.w + "-" + r.l + (r.e ? "-" + r.e : "")),
+      el("button", { class: "btn small", title: "Informe del rival", onclick: () => showRivalReport(r.name) }, "🔍")
     ));
   }
   return card;
@@ -312,8 +366,8 @@ function seasonAverages(finished) {
     for (const p of match.teams.A.players) {
       const l = s.players.A[p.id];
       if (!l || (l.secs === 0 && l.pts === 0 && !fgLine(l).a)) continue;
-      const key = p.number + "·" + p.name.toLowerCase();
-      if (!acc[key]) acc[key] = { number: p.number, name: p.name, g: 0, pts: 0, reb: 0, ast: 0, pirSum: 0, games: [] };
+      const key = playerKey(p);
+      if (!acc[key]) acc[key] = { key, number: p.number, name: p.name, g: 0, pts: 0, reb: 0, ast: 0, pirSum: 0, games: [] };
       const a = acc[key];
       a.g++;
       a.pts += l.pts;
@@ -333,12 +387,14 @@ function seasonAveragesCard(finished) {
   if (!rows.length) return card;
 
   card.append(el("h2", { style: { marginTop: 0 } }, "Promedios por jugador"));
+  card.append(el("p", { class: "sub", style: { marginBottom: "8px" } }, "Tocá un jugador para ver su ficha completa."));
   const wrap = el("div", { class: "tbl-wrap" });
   const tbl = el("table", { class: "stats" });
   tbl.append(el("tr", null, ["Jugador", "PJ", "PTS", "REB", "AST", "PIR", "Evolución"].map(x => el("th", null, x))));
   for (const r of rows) {
     tbl.append(el("tr", null,
-      el("td", null, "#" + r.number + " " + r.name),
+      el("td", { style: { cursor: "pointer", color: "var(--accent)" }, onclick: () => showPlayerProfile(r.key) },
+        "#" + r.number + " " + r.name),
       el("td", null, String(r.g)),
       el("td", null, (r.pts / r.g).toFixed(1)),
       el("td", null, (r.reb / r.g).toFixed(1)),
